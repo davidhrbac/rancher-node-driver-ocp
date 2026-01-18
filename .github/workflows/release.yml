@@ -1,0 +1,61 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.21"
+
+      - name: Build linux amd64
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags "-s -w" -o dist/docker-machine-driver-ocp
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum docker-machine-driver-ocp > checksums.txt
+
+      - name: Generate NodeDriver CRD
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          VERSION=${GITHUB_REF_NAME}
+          CHECKSUM=$(cut -d" " -f1 dist/checksums.txt)
+          cat > dist/node-driver-ocp.yaml <<EOF
+          apiVersion: management.cattle.io/v3
+          kind: NodeDriver
+          metadata:
+            name: ocp
+          spec:
+            active: true
+            builtin: false
+            url: https://github.com/${REPO}/releases/download/${VERSION}/docker-machine-driver-ocp
+            checksum: sha256:${CHECKSUM}
+          EOF
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/docker-machine-driver-ocp
+            dist/checksums.txt
+            dist/node-driver-ocp.yaml
